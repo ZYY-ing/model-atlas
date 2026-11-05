@@ -4,10 +4,13 @@ import { CODE_BY_ID, INPUT_OVERRIDES, NEXT_BY_ID } from "./evidence";
 import { LATEX_BY_ID } from "./formulas";
 import { VLLM_COMMIT } from "./sources";
 import type { LayerVariant } from "./types";
+import { ATTENTION_LESSONS } from "./attention-guide";
+import { MOE_LESSONS } from "./moe-guide";
 
 const cloneOp = (base: Node, values: Partial<OpNode> & { id: string; kind: OpKind; title: string }): OpNode => {
   const detail = CODE_BY_ID[values.id];
-  return { ...base, ...values, latex: values.latex ?? LATEX_BY_ID[values.id], codeSections: values.codeSections ?? detail?.sections, codeSymbols: values.codeSymbols ?? detail?.symbols };
+  const lesson = ATTENTION_LESSONS[values.id] ?? MOE_LESSONS[values.id as keyof typeof MOE_LESSONS];
+  return { ...base, ...values, ...(lesson ? { summary: lesson.meaning, formulaNote: `${lesson.read} ${lesson.why}` } : {}), latex: values.latex ?? LATEX_BY_ID[values.id], codeSections: values.codeSections ?? detail?.sections, codeSymbols: values.codeSymbols ?? detail?.symbols };
 };
 export const pinSource = (url: string) => url.replace("/blob/main/", `/blob/${VLLM_COMMIT}/`);
 
@@ -28,11 +31,11 @@ export function buildGraph(variant: LayerVariant): Record<string, OpNode> {
   g.hcpostm = cloneOp(hcpo2, { id: "hcpost2", kind: "add", title: "hc_post · mlp(层输出 4 通道)" });
   // attention zoom nodes
   g.aproj = cloneOp(aproj, { id: "aproj", kind: "linear", title: "fused_qkv_a_proj" });
-  g.asplit = cloneOp(aproj, { id: "aproj", kind: "split", title: "切分 [q_a | kv | k_pe]", input: "qkv_lora", inputShape: "[T,2624]", output: "q_a | kv | k_pe", outputShape: "2048 | 512 | 64", formula: "split(qkv,[2048,512,64])", formulaNote: "qkv_lora 最后一维切分;无权重。", weights: [] });
+  g.asplit = cloneOp(aproj, { id: "asplit", kind: "split", title: "切分 [q_a | kv | k_pe]", input: "qkv_lora", inputShape: "[T,2624]", output: "q_a | kv | k_pe", outputShape: "[T,2048] | [T,512] | [T,64]", summary: "将融合投影输出沿最后一维拆成三个分支；不做矩阵乘法，没有可训练权重。", formula: "split(qkv_lora,[2048,512,64])", formulaNote: "源码先分成 2048 与 576，再把 576 分成 512 与 64；这里合并表示两次切分。", runtime: "torch.Tensor.split（两次）", weights: [], codeSections: [{stage:"FORWARD",title:"两次切分得到三个分支",location:"attention.py · HYV4MLAAttention.forward",url:aproj.sourceUrl,code:"q_c, kv_lora = qkv_lora.split([2048, 576], dim=-1)\nkv_c, k_pe = kv_lora.split([512, 64], dim=-1)"}] });
   g.qan = cloneOp(qan, { id: "qan", kind: "norm", title: "q_a_layernorm" });
   g.qb = cloneOp(qb, { id: "qb", kind: "linear", title: "q_b_proj" });
   g.kvn = cloneOp(kvn, { id: "kvn", kind: "norm", title: "kv_a_layernorm" });
-  g.kvb = cloneOp(kvb, { id: "kvb", kind: "linear", title: "kv_b_proj" });
+  g.kvb = cloneOp(kvb, { id: "kvb", kind: "linear", title: "kv_b_proj", output:"K_nope | V（每头按192/256切分）", outputShape:"[L,64,192] | [L,64,256]", input:"k̃（历史内容 latent）", inputShape:"[L,512]" });
   g.rope = cloneOp(rope, { id: "rope", kind: "rope", title: "RoPE(interleaved)" });
   g.cache = cloneOp(cache, { id: "cache", kind: "cache", title: "MLA 压缩 KV cache" });
   if (variant === "moe-shared") {

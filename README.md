@@ -93,13 +93,13 @@ app/skills/model-atlas-adapter 目录中的技能。
 
 ## GitHub Pages 部署
 
-仓库包含 [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)。推送到 `main` 后，GitHub Actions 会自动构建并发布 `dist/`。
+仓库包含 [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)。推送到 `hy4-personal` 后，GitHub Actions 会自动构建并发布 `dist/`。个人站点地址：https://zyy-ing.github.io/model-atlas/。
 
 首次使用时，在 GitHub 仓库中打开：
 
 1. **Settings → Pages**
 2. 将 **Build and deployment → Source** 设置为 **GitHub Actions**
-3. 推送 `main`，或在 **Actions → Deploy GitHub Pages** 中手动运行
+3. 推送 `hy4-personal`，或在 **Actions → Deploy GitHub Pages** 中手动运行
 
 Vite 使用相对资源路径，因此项目页（`https://<user>.github.io/<repo>/`）和自定义域名均可使用同一份构建产物。
 

@@ -1,4 +1,4 @@
-// 官方 checkpoint config.json(tencent/Hy4-preview @ 2026-09-09)。
+// 官方 checkpoint config.json(tencent/Hy4 @ 2026-09-09)。
 // 注意:vllm 配置类 hy_v4.py 的默认值(hidden 2816/34 层/index 16 头)是占位默认,不是本模型的值。
 export const CONFIG_GROUPS = [
   {title:"顶层",rows:[

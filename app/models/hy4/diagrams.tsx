@@ -6,6 +6,7 @@ import { GraphSurface } from "../../graph/surface";
 import { GraphPan } from "../../graph/pan";
 import { Op, Tensor } from "../../graph/nodes";
 
+
 export const ARCHIFY_DIAGRAMS: ArchifyDiagram[] = [
   { id: "overview", title: "模型总览", description: "embed → 78 层 iHC+DSA → hc_head → lm_head,含共享索引 buffer 与 MTP 草稿" },
   { id: "layer", title: "Decoder 层 × iHC", description: "hc_pre/hc_post 包裹的注意力与 FFN 子块,4 通道残差" },
@@ -15,7 +16,7 @@ export const ARCHIFY_DIAGRAMS: ArchifyDiagram[] = [
 ];
 
 function diagramUrl(id: string) {
-  return new URL(`models/hy4-preview/diagrams/${id}.html`, document.baseURI).href;
+  return new URL(`models/hy4/diagrams/${id}.html`, document.baseURI).href;
 }
 
 export function ArchifyDiagramBar({ onOpen }: { onOpen: (diagram: ArchifyDiagram) => void }) {
@@ -148,8 +149,8 @@ function AttentionZoom({ variant, g, active, onHover, onLeave, onSelect, onClose
             </section>
             <section>
               <header>KV PATH</header>
-              <InputWeightedOp node={g.kvn} {...p} active={active === g.kvn.id} inputName="kv" inputShape="[T,512]" inputGraphId="attn-kvn-in" graphId="attn-kvn" weightGraphId="attn-wkvn" />
-              <Tensor name="k̃(压缩)" shape="[T,512]" graphId="attn-kvt" />
+              <InputWeightedOp node={g.kvn} {...p} active={active === g.kvn.id} inputName="kv（归一化前）" inputShape="[T,512]" inputGraphId="attn-kvn-in" graphId="attn-kvn" weightGraphId="attn-wkvn" />
+              <Tensor name="k̃（归一化 latent）" shape="[T,512]" graphId="attn-kvt" />
               <Tensor name="k_pe(RoPE 前)" shape="[T,1,64]" role="side" graphId="attn-kpe" />
               <div className="io-row">
                 <Op node={g.cache} {...p} active={active === g.cache.id} graphId="attn-cache" />
@@ -159,7 +160,7 @@ function AttentionZoom({ variant, g, active, onHover, onLeave, onSelect, onClose
                 </div>
               </div>
               <Op node={g.kvb} {...p} active={active === g.kvb.id} graphId="attn-kvb" />
-              <Tensor name="K_nope | V" shape="64×192 | 64×256" graphId="attn-kv" />
+              <Tensor name="K_nope | V" shape="[L,64,192] | [L,64,256]" graphId="attn-kv" />
             </section>
           </div>
         </div>
@@ -175,7 +176,7 @@ function AttentionZoom({ variant, g, active, onHover, onLeave, onSelect, onClose
           <Tensor name="Y_attn" shape="[T,6144]" graphId="attn-y" />
           <Op node={g.oproj} {...p} active={active === g.oproj.id} graphId="attn-oproj" />
           <Op node={g.gate} {...p} active={active === g.gate.id} graphId="attn-gate" />
-          <Tensor name="heads" shape="[T,64,256]" graphId="attn-heads" />
+          <Tensor name="O（heads，门控前）" shape="[T,64,256]" graphId="attn-heads" />
         </div>
         <footer className="score-pipeline-label">ATTENTION SCORE PIPELINE · 单内核数学分解 — QKᵀ/scale、softmax(+sink)、P·V 由 FlashMLA sparse 一次内核算出,score/P 为内核内部量,不独立物化 · 候选 2048 内精确注意力</footer>
       </div>

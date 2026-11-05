@@ -1,10 +1,11 @@
 import katex from "katex";
 import type { OpNode, Tab, IoBinding, BindingKind, CodeSection } from "../types";
 import type { ExpandedStage, LayerVariant } from "./types";
-import { SIMPLE_FORMULA, FORMULA_NOTE, FORMULA_STEPS_BY_ID, formulaTerms } from "./formulas";
+import { SIMPLE_FORMULA, FORMULA_STEPS_BY_ID, formulaTerms } from "./formulas";
 import { INPUT_OVERRIDES, NEXT_BY_ID } from "./evidence";
 import { VLLM_COMMIT, CONFIG_FETCH_NOTE } from "./sources";
 import { pinSource } from "./operators";
+import { AttentionOpGuide } from "./attention-guide";
 
 function LatexExpression({ formula, label, className = "" }: { formula: string; label: string; className?: string }) {
   const html = katex.renderToString(formula, { displayMode: true, throwOnError: false, strict: "ignore", output: "htmlAndMathml" });
@@ -76,21 +77,21 @@ function stageOverview(variant: LayerVariant, stage: Exclude<ExpandedStage, null
     kicker: "DENSE FFN · L0", title: "SwiGLU MLP(18432)", summary: "L0 唯一的 dense FFN:扩维、silu 门控、投回 H。",
     flow: "Û → gate/up 投影 → packed → silu(g)⊙u → down 投影 → Y_ffn",
     formula: "[g‖u] = Û·Wᵀ\nz = silu(g)⊙u\nY_ffn = z·W_downᵀ",
-    formulaNote: "dense FFN 与 shared expert 一样不做 swiglu clamp;只有 routed experts 截断到 ±10。",
+    formulaNote: "dense FFN 与 shared expert 一样不做 swiglu clamp;routed experts 的gate只截上界10，up截到±10。",
     notes: ["gate/up 融合为一次 GEMM,forward 后按最后一维切分。", "L1–L77 把本子块替换为 MoE。"],
     parameters: [["H", "6144", "hidden_size"], ["H_ffn", "18432", "intermediate_size(L0)"], ["ε", "1e−5", "rms_norm_eps"]],
   };
   if (stage === "attention") return variant === "moe-shared" ? {
-    kicker: "SHARED INDEXER · MoE 层", title: "稀疏 MLA(复用索引)", summary: "57 个 shared 层不建 indexer,直接读最近前驱 full 层的 top-2048 索引。",
+    kicker: "SHARED INDEXER · MoE 层", title: "稀疏 MLA(复用索引)", summary: "57 个 shared 层不建 indexer,直接读最近前驱 full 层的 top-2048 索引。一般一层自算后面跟3层复用",
     flow: "fused down proj → q/kv norm → RoPE → [读共享 buffer] → 候选内精确 attention → sink → gated → o_proj",
-    formula: "S=QKᵀ/√256+M, j∈I_t\nout×=exp(lse)/(exp(lse)+exp(sink))",
-    formulaNote: "I_t 来自模型级共享 buffer;checkpoint 证实 shared 层没有 indexer 权重。",
-    notes: ["shared 层跳过 indexer 计算,注意力本体与 full 层完全一致。", "MTP draft 层不受此影响,始终自算索引。"],
+    formula: "S=QKᵀ/√256+M, j∈I_t\nO=O₀·exp(lse)/(exp(lse)+exp(sink))",
+    formulaNote: "I_t 是前驱自算层选出的位置；本层重新算主 Q/KV 与注意力概率。O₀ 是未加 sink 的普通注意力输出，lse=logΣexp(S)，折扣仅应用一次。",
+    notes: ["shared 层跳过 indexer 计算,注意力本体与 full 层完全一致。", "MTP 不按主干的跨层复用模式分组；它创建独立 indexer，具体草稿步是否重算由运行时控制。"],
     parameters: [["T_idx", "2048", "index_topk"], ["N_idx/D_idx", "32 / 128", "indexer(仅 full 层)"], ["sink", "64×FP32", "learnable_sink"]],
   } : {
     kicker: "FULL INDEXER · DSA", title: "稀疏 MLA(自算索引)", summary: "lightning indexer 打分选 top-2048 token,注意力只在候选内精确计算。",
     flow: "fused down proj → q/kv norm → RoPE → indexer 打分 → Top-2048 → 候选内 attention → sink → gated → o_proj",
-    formula: "s_j=Σ_h w'⟨q_h,k_j⟩, I=TopK₂₀₄₈(s)\nS=QKᵀ/√256+M, j∈I",
+    formula: "s_j=Σ_h w'·ReLU(⟨q_h,k_j⟩), I=TopK₂₀₄₈(s)\nS=QKᵀ/√256+M, j∈I",
     formulaNote: "indexer 的 k_norm 是 LayerNorm(ε=1e−6);q 按 128 元素组做 FP8(ue8m0)量化。",
     notes: ["候选集合写入共享 buffer,后续 shared 层直接复用。", "稀疏不回退 dense:后端不可用时直接报错。"],
     parameters: [["N_idx", "32", "index_n_heads"], ["D_idx", "128", "index_head_dim"], ["T_idx", "2048", "index_topk"], ["D_qk", "256", "qk_head_dim"]],
@@ -118,8 +119,8 @@ export function DetailPanel({ node, tab, setTab, pinned, onClear, expanded, vari
   if (!node) return <aside className="detail-panel detail-empty"><div><span>MODULE DETAIL</span><b>尚未选择模块</b><p>点击左侧任一运算模块后,可在这里查看固定的 I/O、权重、公式和 forward 代码。</p></div></aside>;
   const formulaSteps = FORMULA_STEPS_BY_ID[node.id];
   return <aside className="detail-panel"><header className="detail-header"><div><span>{node.kicker}</span><h2>{node.title}</h2></div>{pinned ? <button className="unpin-button" aria-label="取消固定" title="取消固定" onClick={onClear}>×</button> : <i className={`kind-dot op-${node.kind}`} />}<p>{node.summary}</p><code>{node.runtime}</code></header><div className="detail-tabs">{tabs.map(([id, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>)}</div><div key={tab} className={`detail-content detail-${tab}`}>
-    {tab === "io" && <IoView node={node} />}
-    {tab === "formula" && <div className="formula-view"><span>作用</span><div className="formula-purpose">{node.summary}</div><span>实际公式</span><LatexFormula node={node} />{formulaSteps ? <div className="formula-steps">{formulaSteps.map(step => <article className="formula-step" key={step.title}><header>{step.title}</header><LatexExpression formula={step.formula} label={`${step.title} 公式`} className="formula-step-math" /><p>{step.explanation}</p></article>)}</div> : <><div className="formula-implementation"><b>一句话解释</b><p>{node.formulaNote ?? FORMULA_NOTE[node.kind]}</p></div><div className="formula-terms">{formulaTerms(node).map(([symbol, meaning]) => <span key={symbol}><b>{symbol}</b>{meaning}</span>)}</div></>}</div>}
-    {tab === "code" && <CodeView node={node} />}
+    {tab === "io" && <><AttentionOpGuide id={node.id} section="io" /><IoView node={node} /></>}
+    {tab === "formula" && <div className="formula-view"><span>计算公式</span><LatexFormula node={node} /><span>符号与参数含义</span><div className="formula-terms">{formulaTerms(node).map(([symbol, meaning]) => <span key={symbol}><b>{symbol}</b>{meaning}</span>)}</div>{formulaSteps ? <div className="formula-steps">{formulaSteps.map(step => <article className="formula-step" key={step.title}><header>{step.title}</header><LatexExpression formula={step.formula} label={`${step.title} 公式`} className="formula-step-math" /><p>{step.explanation}</p></article>)}</div> : null}</div>}
+    {tab === "code" && <><AttentionOpGuide id={node.id} section="code" /><CodeView node={node} /></>}
   </div><footer>vLLM @ {VLLM_COMMIT.slice(0, 7)} · {CONFIG_FETCH_NOTE}</footer></aside>;
 }
