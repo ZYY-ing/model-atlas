@@ -202,3 +202,26 @@ draft slot hidden + previous sampled draft id → 下个候选
 FP8 checkpoint / FP8 KV / BF16 compute / EP
 
 固定Ascend教程声明仅验证950DT，A2/A3未验证；使用Runner V2、async、Engram offload配置。镜像标签可变，不宣称本页执行过部署与性能测试。
+
+## 原生画布 / L0 Dense
+X[T,3072] → gate/up各13824 → Y[T,3072]
+
+L0使用普通Dense SwiGLU，不做Top-K路由，也不经过1536维routed latent投影。gate/up在运行时打包为一个27648维投影，SiLU门控后down回3072，再做一次sandwich RMSNorm；随后才由MLP hc_post写回四流。Dense不使用routed专家的clamp。
+
+
+## overview/hc-head
+H[T,4,3072] → Z_target[T,3072]（LM头之前）
+
+42层Decoder之后，只做四流归约与final RMSNorm，输出目标hidden。它同时供LM head和可选DFly使用；此节点尚未产生logits。最后一层hc_post、归约与norm可能由融合边界kernel完成，图中为数学分解。
+
+
+## overview/logits
+Z_selected[N_logits,3072] → logits[N_logits,120832]
+
+引擎选择需要输出logits的hidden行，再调用compute_logits与logits_processor。这里把3072维hidden投影到词表；DFly输入不经过这条logits分支。所选checkpoint未开启soft_logits_capping，公式展示普通词表线性投影。
+
+
+## swa/swa-qkv
+X[T,3072] → Q[T,64,256]；cache保存c512+kᴿ64
+
+SWA同样先做1600维融合投影、Q/latent各自RMSNorm、Q上投影及64维MRoPE。此层主query为64头、θ=10000。QKV路径准备归一化latent512和位置段64；实际cache写入/读取由MLA调用管理，不是fused_qkv_a_proj GEMM本身的副作用。图中cache箭头表达数据依赖，不增加独立写入kernel，也不运行IndexPool。

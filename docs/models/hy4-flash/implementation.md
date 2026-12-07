@@ -255,3 +255,38 @@ slot0先归一化anchor词嵌入与目标模型最后接受token的hidden，拼�
 
 固定Ascend教程声明仅验证950DT，A2/A3未验证；使用Runner V2、async、Engram offload配置。镜像标签可变，不宣称本页执行过部署与性能测试。
 
+
+
+## layer/dense
+[class HYV4FlashFeedForward](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/moe.py#L58)
+
+[class HYV4FeedForward](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/moe.py#L23)
+
+L0使用普通Dense SwiGLU，不做Top-K路由，也不经过1536维routed latent投影。gate/up在运行时打包为一个27648维投影，SiLU门控后down回3072，再做一次sandwich RMSNorm；随后才由MLP hc_post写回四流。Dense不使用routed专家的clamp。
+
+
+## overview/hc-head
+[HYV4HCHeadLayer.forward](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/hc.py#L342)
+
+[HYV4FlashModel.forward: final hidden](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/model.py#L180)
+
+42层Decoder之后，只做四流归约与final RMSNorm，输出目标hidden。它同时供LM head和可选DFly使用；此节点尚未产生logits。最后一层hc_post、归约与norm可能由融合边界kernel完成，图中为数学分解。
+
+
+## overview/logits
+[HYV4ForCausalLM.compute_logits](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/model.py#L742)
+
+
+
+引擎选择需要输出logits的hidden行，再调用compute_logits与logits_processor。这里把3072维hidden投影到词表；DFly输入不经过这条logits分支。所选checkpoint未开启soft_logits_capping，公式展示普通词表线性投影。
+
+
+## swa/swa-qkv
+[HYV4FlashAttention.forward: projection / norm / RoPE](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/attention.py#L205)
+
+[HYV4FlashAttention: DSA/SWA head selection](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/attention.py#L55)
+
+SWA同样先做1600维融合投影、Q/latent各自RMSNorm、Q上投影及64维MRoPE。此层主query为64头、θ=10000。QKV路径准备归一化latent512和位置段64；实际cache写入/读取由MLA调用管理，不是fused_qkv_a_proj GEMM本身的副作用。图中cache箭头表达数据依赖，不增加独立写入kernel，也不运行IndexPool。
+
+
+SWA缓存执行边界：[HYV4MLAAttention._indexer_and_attn: backend boundary](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/attention.py#L790)。投影图的缓存箭头表示逻辑数据流；实际cache写入/读取由MLA调用管理，不声称GEMM同时完成所有步骤。

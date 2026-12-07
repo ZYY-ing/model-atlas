@@ -124,6 +124,78 @@
             ]
           ],
           "references": []
+        },
+        {
+          "id": "hc-head",
+          "title": "hc_head 归约 → final RMSNorm",
+          "io": "H[T,4,3072] → Z_target[T,3072]（LM头之前）",
+          "purpose": "42层Decoder之后，只做四流归约与final RMSNorm，输出目标hidden。它同时供LM head和可选DFly使用；此节点尚未产生logits。最后一层hc_post、归约与norm可能由融合边界kernel完成，图中为数学分解。",
+          "formula": "\\begin{aligned}m&=\\operatorname{RMS}_{\\gamma=1}(\\operatorname{flat}(H))W_h^T\\\\a_i&=\\sigma(s\\,m_i+b_i)+10^{-6}\\\\z&=\\sum_{i=1}^4a_iH_i\\\\Z_{target}&=\\operatorname{RMSNorm}(z;\\gamma_o,10^{-5})\\end{aligned}",
+          "terms": [
+            "H：[T,4,3072]，最后一层MLP hc_post后的四流；flat(H)：[T,12288]。",
+            "W_h=hc_head_fn：[4,12288]；m：[T,4]。门控前的无权重RMS沿12288维，epsilon=1e−5。",
+            "s=hc_head_scale：[1]，b=hc_head_base：[4]；a_i为每token每流的sigmoid门，并加hc_eps=1e−6，四个门不要求和为1。",
+            "H_i：[T,3072]；z与Z_target：[T,3072]；γ_o=model.norm.weight：[3072]。",
+            "Z_target是LM头之前的目标hidden。图中箭头从它分到LM head与DFly，不从logits分支取输入。实际门控FP32/张量舍入以固定实现为准。"
+          ],
+          "source": {
+            "symbol": "HYV4HCHeadLayer.forward",
+            "line": 342,
+            "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/hc.py#L342",
+            "code": "        shape, x_dtype = x.size(), x.dtype\n\n        x = x.flatten(1).float()  # [num_tokens, hc*d]\n        rsqrt = torch.rsqrt(\n            x.square().mean(-1, keepdim=True) + self.config.rms_norm_eps\n        )\n        mixes = self.hc_head_fn(x)[0] * rsqrt  # [num_tokens, hc]\n        pre = (\n            torch.sigmoid(\n                mixes * self.hc_head_scale.float() + self.hc_head_base.float()\n            )\n            + self.hc_eps\n        )\n        y = torch.sum(pre.unsqueeze(-1) * x.reshape(shape), dim=1)  # [num_tokens, d]\n        return y.to(x_dtype)\n\n\nclass HYV4HCLayer(nn.Module):\n    \"\"\"Wrapper owning one iHC boundary (pre + post) of a decoder sub-block.\"\"\"\n\n    def __init__(\n        self,\n        config: PreTrainedConfig,\n        layer_idx: int,\n        init_std: float = 6e-3,\n        base_noise_std: float = 0.0,\n        prefix: str = \"\",\n    ):"
+          },
+          "references": [
+            {
+              "symbol": "HYV4FlashModel.forward: final hidden",
+              "line": 180,
+              "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/model.py#L180",
+              "code": "        return self.norm(self.hc_head(hidden))\n\n\nclass HYV4FlashForCausalLM(HYV4FlashForCausalLMMixin, HYV4ForCausalLM, SupportsMRoPE):\n    model_cls = HYV4FlashModel\n    supports_lora = False  # type: ignore[assignment]\n    requires_raw_input_tokens = True\n    packed_modules_mapping = {\n        \"gate_up_proj\": [\"gate_proj\", \"up_proj\"],\n        \"fused_qkv_a_proj\": [\"q_a_proj\", \"kv_a_proj_with_mqa\"],\n    }\n    hf_to_vllm_mapper = HYV4_MLP_MAPPER | WeightsMapper(\n        orig_to_new_substr={\".compressed_indexer.\": \".indexer.\"},\n        orig_to_new_stacked={\n            \".self_attn.q_a_proj.\": (\".self_attn.fused_qkv_a_proj.\", 0),\n            \".self_attn.kv_a_proj_with_mqa.\": (\".self_attn.fused_qkv_a_proj.\", 1),\n            \".indexer.key_value_projection.\": (\".indexer.key_projection.\", 0),\n            \".indexer.key_gate_projection.\": (\".indexer.key_projection.\", 1),\n        },\n    )\n\n    def get_mrope_input_positions(\n        self,\n        input_tokens: list[int],\n        mm_features: list[MultiModalFeatureSpec],\n    ) -> tuple[torch.Tensor, int]:\n        # Published configs use M-RoPE; text tokens share one position per row.\n        return torch.arange(len(input_tokens)).repeat(3, 1), 0"
+            }
+          ],
+          "weight": [
+            [
+              "model.hc_head.hc_head_base",
+              "model-00143-of-00148.safetensors"
+            ],
+            [
+              "model.hc_head.hc_head_fn",
+              "model-00071-of-00148.safetensors"
+            ],
+            [
+              "model.hc_head.hc_head_scale",
+              "model-00071-of-00148.safetensors"
+            ],
+            [
+              "model.norm.weight",
+              "model-00071-of-00148.safetensors"
+            ]
+          ]
+        },
+        {
+          "id": "logits",
+          "title": "LM head → logits",
+          "io": "Z_selected[N_logits,3072] → logits[N_logits,120832]",
+          "purpose": "引擎选择需要输出logits的hidden行，再调用compute_logits与logits_processor。这里把3072维hidden投影到词表；DFly输入不经过这条logits分支。所选checkpoint未开启soft_logits_capping，公式展示普通词表线性投影。",
+          "formula": "\\mathrm{logits}=Z_{selected}W_{lm}^{T}",
+          "terms": [
+            "Z_selected：[N_logits,3072]，从目标hidden中由运行时选定的行。",
+            "N_logits：本次实际请求logits的token数，不保证等于所有T行。",
+            "W_lm=lm_head.weight：[120832,3072]；输出轴为token行与词表。",
+            "目标hidden可复用给DFly；DFly共享LM头来采样自身候选，不表示把主模型logits当作hidden。"
+          ],
+          "source": {
+            "symbol": "HYV4ForCausalLM.compute_logits",
+            "line": 742,
+            "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/model.py#L742",
+            "code": "    def compute_logits(\n        self,\n        hidden_states: torch.Tensor,\n    ) -> torch.Tensor | None:\n        logits = self.logits_processor(self.lm_head, hidden_states)\n\n        if getattr(self.config, \"soft_logits_capping\", False):\n            soft_cap = self.config.soft_logits_capping_logits\n            logits = soft_cap * torch.nn.functional.tanh(logits / soft_cap)\n\n        return logits\n\n    def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:\n        # MTP layers are loaded by the MTP head, not by the target model. They\n        # appear as model.mtp_layers.<i>.* and as the layer ids past the backbone.\n        mtp_start = self.config.num_hidden_layers\n        drop_prefixes: dict[str, str | None] = {\n            \"model.mtp_layers.\": None,\n            \"model.dfly_layers.\": None,\n        }\n        for i in range(getattr(self.config, \"num_nextn_predict_layers\", 0)):\n            drop_prefixes[f\"model.layers.{mtp_start + i}.\"] = None\n        if self.config.tie_word_embeddings:\n            drop_prefixes[\"lm_head.\"] = None\n        drop_mapper = WeightsMapper(orig_to_new_prefix=drop_prefixes)\n        loader = AutoWeightsLoader(self)\n        return loader.load_weights(weights, mapper=self.hf_to_vllm_mapper | drop_mapper)\n"
+          },
+          "references": [],
+          "weight": [
+            [
+              "lm_head.weight",
+              "model-00065-of-00148.safetensors"
+            ]
+          ]
         }
       ]
     },
@@ -289,6 +361,51 @@
           },
           "weight": [],
           "references": []
+        },
+        {
+          "id": "dense",
+          "title": "L0 Dense SwiGLU → output norm",
+          "io": "X[T,3072] → gate/up各13824 → Y[T,3072]",
+          "purpose": "L0使用普通Dense SwiGLU，不做Top-K路由，也不经过1536维routed latent投影。gate/up在运行时打包为一个27648维投影，SiLU门控后down回3072，再做一次sandwich RMSNorm；随后才由MLP hc_post写回四流。Dense不使用routed专家的clamp。",
+          "formula": "\\begin{aligned}[g\\mid u]&=XW_{gu}^{T}\\\\a&=\\operatorname{SiLU}(g)\\odot u\\\\Y&=\\operatorname{RMSNorm}(aW_d^T)\\end{aligned}",
+          "terms": [
+            "X：[T,3072]，来自MLP hc_pre及输入RMSNorm。",
+            "W_gu：[27648,3072]，打包gate_proj与up_proj；g/u各[T,13824]。",
+            "SiLU(g)=g⊙σ(g)；a：[T,13824]；W_d=down_proj：[3072,13824]。",
+            "Y：[T,3072]，包含post_fc2_norm；随后执行MLP hc_post，不能在残差加法之后才做本节点的norm。"
+          ],
+          "source": {
+            "symbol": "class HYV4FlashFeedForward",
+            "line": 58,
+            "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/moe.py#L58",
+            "code": "class HYV4FlashFeedForward(HYV4FeedForward):\n    def __init__(\n        self,\n        config: HYV4FlashConfig,\n        quant_config: QuantizationConfig | None,\n        prefix: str,\n    ) -> None:\n        self.defer_allreduce = _defers_allreduce(config)\n        super().__init__(\n            config.hidden_size,\n            config.intermediate_size,\n            config.hidden_act,\n            quant_config=quant_config,\n            reduce_results=not self.defer_allreduce,\n            prefix=prefix,\n        )\n        self.post_fc2_norm = (\n            RMSNorm(config.hidden_size, eps=config.rms_norm_eps)\n            if config.sandwich_norm\n            else None\n        )\n\n    def forward(self, x: torch.Tensor) -> torch.Tensor:\n        return _post_norm(self.post_fc2_norm, super().forward(x), self.defer_allreduce)\n\n\nclass HYV4FlashMoE(HYV4MoEFused):\n    def __init__(\n        self,\n        config: HYV4FlashConfig,\n        quant_config: QuantizationConfig | None,\n        prefix: str,\n    ) -> None:"
+          },
+          "references": [
+            {
+              "symbol": "class HYV4FeedForward",
+              "line": 23,
+              "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/moe.py#L23",
+              "code": "class HYV4FeedForward(nn.Module):\n    \"\"\"Dense SwiGLU feed-forward block.\n\n    Used both for the dense decoder layers and for the MoE shared experts.\n    The routed-expert SwiGLU clamp does not apply here, matching the reference\n    implementation.\n    \"\"\"\n\n    def __init__(\n        self,\n        hidden_size: int,\n        intermediate_size: int,\n        hidden_act: str,\n        quant_config: QuantizationConfig | None = None,\n        reduce_results: bool = True,\n        prefix: str = \"\",\n    ) -> None:\n        super().__init__()\n        if hidden_act != \"silu\":\n            raise ValueError(\n                f\"Unsupported activation: {hidden_act}. Only silu is supported for now.\"\n            )\n        self.gate_up_proj = MergedColumnParallelLinear(\n            hidden_size,\n            [intermediate_size] * 2,\n            bias=False,\n            quant_config=quant_config,\n            prefix=f\"{prefix}.gate_up_proj\",\n        )\n        self.down_proj = RowParallelLinear(\n            intermediate_size,\n            hidden_size,\n            bias=False,"
+            }
+          ],
+          "weight": [
+            [
+              "model.layers.0.mlp.down_proj.weight",
+              "model-00102-of-00148.safetensors"
+            ],
+            [
+              "model.layers.0.mlp.gate_proj.weight",
+              "model-00141-of-00148.safetensors"
+            ],
+            [
+              "model.layers.0.mlp.post_fc2_norm.weight",
+              "model-00143-of-00148.safetensors"
+            ],
+            [
+              "model.layers.0.mlp.up_proj.weight",
+              "model-00141-of-00148.safetensors"
+            ]
+          ]
         }
       ]
     },
@@ -519,8 +636,8 @@
         {
           "id": "swa-attn",
           "title": "64头滑窗 MLA",
-          "io": "q_a1024 → [T,64,256]；KV512+64",
-          "purpose": "64是SWA主查询头数，不能沿用DSA的32。位置旋转θ=10000，与DSA的1e7分开。",
+          "io": "已计算Q[T,64,256] + 滑窗KV cache + I_t → O[T,64,256]",
+          "purpose": "前置QKV节点准备Q及供写缓存的latent/位置段；本MLA调用按分页元数据管理cache写入与读取，执行窗口内的causal/padding mask、sink归一化和V聚合。输出尚未经过linear_gate、o_proj或output norm。",
           "formula": "\\begin{aligned}S_{h,j}&=(q_h^N(K_{j,h}^N)^T+q_h^R(k_j^R)^T)/\\sqrt{256}+M_{t,j}\\\\P_{h,j}&=e^{S_{h,j}}/(\\sum_{k\\in\\mathcal I_t}e^{S_{h,k}}+e^{b_h})\\\\O_h&=\\sum_{j\\in\\mathcal I_t}P_{h,j}V_{j,h}\\end{aligned}",
           "terms": [
             "h=1…64主头；q_hᴺ/K_j,hᴺ192维，q_hᴿ/k_jᴿ64维，V_j,h256维；Q上投影来自q_c1024。",
@@ -529,26 +646,29 @@
             "O_h：[T,256]；所有64头输出拼接为[T,16384]，尚未o_proj。"
           ],
           "source": {
-            "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/attention.py#L55",
-            "symbol": "self.num_heads",
-            "line": 55,
-            "code": "        self.num_heads = (\n            config.swa_num_attention_heads\n            if self.is_window_layer\n            else config.num_attention_heads\n        )\n        self.num_local_heads = self.num_heads // get_tensor_model_parallel_world_size()\n        self.qk_nope_head_dim = (\n            config.swa_qk_nope_head_dim\n            if self.is_window_layer\n            else config.qk_nope_head_dim\n        )\n        self.qk_rope_head_dim = (\n            config.swa_qk_rope_head_dim\n            if self.is_window_layer\n            else config.qk_rope_head_dim\n        )\n        self.v_head_dim = (\n            config.swa_v_head_dim if self.is_window_layer else config.v_head_dim"
+            "symbol": "HYV4FlashAttention: MLA backend call",
+            "line": 236,
+            "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/attention.py#L236",
+            "code": "        self._indexer_and_attn(hidden_states, q_c, positions, q, kv_c, k_pe, out)\n        if self.use_hpc_gated_mla:\n            assert hidden_states.is_contiguous() and out.is_contiguous()\n            out = hpc_gated_mla_gemm(hidden_states, self.linear_gate.weight, out)\n        else:\n            out = fused_sigmoid_gate_mul(out, self.linear_gate(hidden_states)[0])\n        out = self.o_proj(out)[0]\n        if self.post_proj_norm is None:\n            return out\n        return fused_allreduce_rms_norm(out, None, self.post_proj_norm)[0]\n"
           },
           "weight": [
             [
-              "model.layers.2.self_attn.q_b_proj.weight",
-              "model-00141-of-00148.safetensors"
-            ],
-            [
-              "model.layers.2.self_attn.q_b_proj.weight_scale_inv",
-              "model-00141-of-00148.safetensors"
-            ],
-            [
               "model.layers.2.self_attn.kv_b_proj.weight",
               "model-00088-of-00148.safetensors"
+            ],
+            [
+              "model.layers.2.self_attn.learnable_sink_param",
+              "model-00143-of-00148.safetensors"
             ]
           ],
-          "references": []
+          "references": [
+            {
+              "symbol": "HYV4MLAAttention._indexer_and_attn: backend boundary",
+              "line": 790,
+              "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/attention.py#L790",
+              "code": "    def _indexer_and_attn(\r\n        self,\r\n        hidden_states: torch.Tensor,\r\n        q_c: torch.Tensor | None,\r\n        positions: torch.Tensor,\r\n        q: torch.Tensor,\r\n        kv_c_normed: torch.Tensor,\r\n        k_pe: torch.Tensor,\r\n        out: torch.Tensor,  # [num_tokens, heads * v_head_dim], written in place\r\n    ) -> None:\r\n        \"\"\"Run the lightning indexer and MLA attention in one eager segment.\r\n\r\n        Both read per-batch attention metadata, so under the breakable cudagraph\r\n        they must not be captured. Keeping them in a single break (instead of one\r\n        break each) also means the attention inputs never have to survive a\r\n        capture-segment boundary. The nested `sparse_attn_indexer` and\r\n        `unified_mla_attention_with_output` breaks short-circuit here, since\r\n        the capture is no longer active inside an eager segment.\r\n        \"\"\"\r\n        if self.indexer is not None and self.is_sparse and not self.skip_topk:\r\n            self.indexer(hidden_states, q_c, positions, self.indexer_rope_emb)\r\n            if self.topk_snapshot is not None:\r\n                assert self.topk_indices_buffer is not None\r\n                num_rows = hidden_states.shape[0]\r\n                self.topk_snapshot[:num_rows].copy_(self.topk_indices_buffer[:num_rows])\r\n        if self.is_sparse:\r\n            self.mla_attn.impl.record_logical_topk_ready()  # type: ignore[attr-defined]\r\n        out.copy_(\r\n            self.mla_attn(\r\n                q,\r\n                kv_c_normed,\r\n                k_pe,\r\n                output_shape=out.shape,\r\n            )\r\n        )\r\n"
+            }
+          ]
         },
         {
           "id": "swa-out",
@@ -590,6 +710,66 @@
             ]
           ],
           "references": []
+        },
+        {
+          "id": "swa-qkv",
+          "title": "SWA QKV / norm / RoPE",
+          "io": "X[T,3072] → Q[T,64,256]；cache保存c512+kᴿ64",
+          "purpose": "SWA同样先做1600维融合投影、Q/latent各自RMSNorm、Q上投影及64维MRoPE。此层主query为64头、θ=10000。QKV路径准备归一化latent512和位置段64；实际cache写入/读取由MLA调用管理，不是fused_qkv_a_proj GEMM本身的副作用。图中cache箭头表达数据依赖，不增加独立写入kernel，也不运行IndexPool。",
+          "formula": "\\begin{aligned}[q_a\\mid c_a\\mid k^R_0]&=XW_a^T\\\\q_c&=\\operatorname{RMSNorm}(q_a),\\quad c=\\operatorname{RMSNorm}(c_a)\\\\{}[q_h^N\\mid q^R_{0,h}]&=\\operatorname{reshape}_h(q_cW_q^T)\\\\q_h^R&=R_t(q^R_{0,h}),\\quad k^R=R_t(k_0^R)\\\\\\mathrm{cache}[j]&\\leftarrow[c_j\\mid k_j^R]\\end{aligned}",
+          "terms": [
+            "X：[T,3072]；W_a：[1600,3072]；打包段q_a1024与kv_a(512+64)，数学上再拆成三部分。",
+            "q_a/q_c：[T,1024]；c_a/c：[T,512]；k₀ᴿ/kᴿ：[T,64]；两个RMSNorm的epsilon=1e−5。",
+            "W_q=q_b_proj：[64×256,1024]；h=1…64；q_hᴺ192维、q_hᴿ64维。",
+            "R_t：按当前token位置的MRoPE，频率分段12/10/10（32对，对应64旋转维）；本层θ_SWA=10000。",
+            "主缓存写入[c_j | k_jᴿ]。slot_mapping控制写槽，block_table控制读页，seq_lens与窗口索引控制有效范围；不是恢复全部历史K/V。"
+          ],
+          "source": {
+            "symbol": "HYV4FlashAttention.forward: projection / norm / RoPE",
+            "line": 205,
+            "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/attention.py#L205",
+            "code": "    def forward(self, positions, hidden_states, llama_4_scaling=None):\n        q_c, kv = self.fused_qkv_a_proj(hidden_states)[0].split(\n            [self.q_lora_rank, self.kv_lora_rank + self.qk_rope_head_dim], dim=-1\n        )\n        if positions.ndim == 2:\n            q_c, kv_c, k_pe, rope_pos, cos_sin = fused_mrope_norm(\n                self.rotary_emb,\n                positions,\n                q_c,\n                kv,\n                self.q_a_layernorm,\n                self.kv_a_layernorm,\n            )\n            q = self.q_b_proj(q_c)[0].view(-1, self.num_local_heads, self.qk_head_dim)\n            q_pe = q[..., self.qk_nope_head_dim :]\n            rope_into(rope_pos, q_pe, cos_sin, q_pe)\n        else:\n            q_c = self.q_a_layernorm(q_c)\n            q = self.q_b_proj(q_c)[0].view(-1, self.num_local_heads, self.qk_head_dim)\n            kv_c, k_pe = kv.split((self.kv_lora_rank, self.qk_rope_head_dim), -1)\n            kv_c = self.kv_a_layernorm(kv_c)\n            q[..., self.qk_nope_head_dim :], k_pe = self.rotary_emb(\n                positions, q[..., self.qk_nope_head_dim :], k_pe.unsqueeze(1)\n            )\n        if llama_4_scaling is not None:\n            q *= llama_4_scaling\n        out = torch.empty(\n            (hidden_states.shape[0], self.num_local_heads * self.v_head_dim),"
+          },
+          "weight": [
+            [
+              "model.layers.2.self_attn.kv_a_layernorm.weight",
+              "model-00143-of-00148.safetensors"
+            ],
+            [
+              "model.layers.2.self_attn.kv_a_proj_with_mqa.weight",
+              "model-00055-of-00148.safetensors"
+            ],
+            [
+              "model.layers.2.self_attn.q_a_layernorm.weight",
+              "model-00071-of-00148.safetensors"
+            ],
+            [
+              "model.layers.2.self_attn.q_a_proj.weight",
+              "model-00121-of-00148.safetensors"
+            ],
+            [
+              "model.layers.2.self_attn.q_b_proj.weight",
+              "model-00141-of-00148.safetensors"
+            ],
+            [
+              "model.layers.2.self_attn.q_b_proj.weight_scale_inv",
+              "model-00141-of-00148.safetensors"
+            ]
+          ],
+          "references": [
+            {
+              "symbol": "HYV4FlashAttention: DSA/SWA head selection",
+              "line": 55,
+              "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/attention.py#L55",
+              "code": "        self.num_heads = (\n            config.swa_num_attention_heads\n            if self.is_window_layer\n            else config.num_attention_heads\n        )\n        self.num_local_heads = self.num_heads // get_tensor_model_parallel_world_size()\n        self.qk_nope_head_dim = (\n            config.swa_qk_nope_head_dim\n            if self.is_window_layer\n            else config.qk_nope_head_dim\n        )\n        self.qk_rope_head_dim = (\n            config.swa_qk_rope_head_dim\n            if self.is_window_layer\n            else config.qk_rope_head_dim\n        )\n        self.v_head_dim = (\n            config.swa_v_head_dim if self.is_window_layer else config.v_head_dim\n        )\n        self.qk_head_dim = self.qk_nope_head_dim + self.qk_rope_head_dim\n        self.scaling = self.qk_head_dim**-0.5\n        self.is_sparse = self.create_indexer = True\n        self.skip_topk = self.external_topk = False\n        self.topk_snapshot = None\n        self.gated_mla = config.gated_mla\n        self.learnable_sink = config.learnable_sink\n        capability = current_platform.get_device_capability()\n        if capability is None or capability.major not in (9, 10, 12):"
+            },
+            {
+              "symbol": "HYV4MLAAttention._indexer_and_attn: backend boundary",
+              "line": 790,
+              "url": "https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/attention.py#L790",
+              "code": "    def _indexer_and_attn(\r\n        self,\r\n        hidden_states: torch.Tensor,\r\n        q_c: torch.Tensor | None,\r\n        positions: torch.Tensor,\r\n        q: torch.Tensor,\r\n        kv_c_normed: torch.Tensor,\r\n        k_pe: torch.Tensor,\r\n        out: torch.Tensor,  # [num_tokens, heads * v_head_dim], written in place\r\n    ) -> None:\r\n        \"\"\"Run the lightning indexer and MLA attention in one eager segment.\r\n\r\n        Both read per-batch attention metadata, so under the breakable cudagraph\r\n        they must not be captured. Keeping them in a single break (instead of one\r\n        break each) also means the attention inputs never have to survive a\r\n        capture-segment boundary. The nested `sparse_attn_indexer` and\r\n        `unified_mla_attention_with_output` breaks short-circuit here, since\r\n        the capture is no longer active inside an eager segment.\r\n        \"\"\"\r\n        if self.indexer is not None and self.is_sparse and not self.skip_topk:\r\n            self.indexer(hidden_states, q_c, positions, self.indexer_rope_emb)\r\n            if self.topk_snapshot is not None:\r\n                assert self.topk_indices_buffer is not None\r\n                num_rows = hidden_states.shape[0]\r\n                self.topk_snapshot[:num_rows].copy_(self.topk_indices_buffer[:num_rows])\r\n        if self.is_sparse:\r\n            self.mla_attn.impl.record_logical_topk_ready()  # type: ignore[attr-defined]\r\n        out.copy_(\r\n            self.mla_attn(\r\n                q,\r\n                kv_c_normed,\r\n                k_pe,\r\n                output_shape=out.shape,\r\n            )\r\n        )\r\n"
+            }
+          ]
         }
       ]
     },

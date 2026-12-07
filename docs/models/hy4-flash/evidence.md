@@ -512,3 +512,62 @@ I/O：FP8 checkpoint / FP8 KV / BF16 compute / EP
 权重：无独立可训练权重；运行时元数据或组合关系。
 
 公式/符号：参见formulas.md和symbols.md同ID。
+
+## layer/dense（原生画布）
+[Flash norm边界](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/moe.py#L58) · [Dense SwiGLU实现](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/moe.py#L23)
+
+权重：model.layers.0.mlp.down_proj.weight → model-00102-of-00148.safetensors
+
+model.layers.0.mlp.gate_proj.weight → model-00141-of-00148.safetensors
+
+model.layers.0.mlp.post_fc2_norm.weight → model-00143-of-00148.safetensors
+
+model.layers.0.mlp.up_proj.weight → model-00141-of-00148.safetensors
+
+shape来自固定config；维度均为全模型逻辑shape。
+
+
+## overview/hc-head
+[HYV4HCHeadLayer.forward](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/hc.py#L342)
+
+[HYV4FlashModel.forward: final hidden](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/model.py#L180)
+
+权重：model.hc_head.hc_head_base → model-00143-of-00148.safetensors
+
+model.hc_head.hc_head_fn → model-00071-of-00148.safetensors
+
+model.hc_head.hc_head_scale → model-00071-of-00148.safetensors
+
+model.norm.weight → model-00071-of-00148.safetensors
+
+逻辑shape由固定config与代码核验，未逐tensor读取header。
+
+
+## overview/logits
+[HYV4ForCausalLM.compute_logits](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4/nvidia/model.py#L742)
+
+
+
+权重：lm_head.weight → model-00065-of-00148.safetensors
+
+逻辑shape由固定config与代码核验，未逐tensor读取header。
+
+
+## swa/swa-qkv
+[HYV4FlashAttention.forward: projection / norm / RoPE](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/attention.py#L205)
+
+[HYV4FlashAttention: DSA/SWA head selection](https://github.com/vllm-project/vllm/blob/926b9ba5d15215e54fb0f928b00008a3b7f8159d/vllm/models/hy_v4_flash/nvidia/attention.py#L55)
+
+权重：model.layers.2.self_attn.kv_a_layernorm.weight → model-00143-of-00148.safetensors
+
+model.layers.2.self_attn.kv_a_proj_with_mqa.weight → model-00055-of-00148.safetensors
+
+model.layers.2.self_attn.q_a_layernorm.weight → model-00071-of-00148.safetensors
+
+model.layers.2.self_attn.q_a_proj.weight → model-00121-of-00148.safetensors
+
+model.layers.2.self_attn.q_b_proj.weight → model-00141-of-00148.safetensors
+
+model.layers.2.self_attn.q_b_proj.weight_scale_inv → model-00141-of-00148.safetensors
+
+逻辑shape由固定config与代码核验，未逐tensor读取header。

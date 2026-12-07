@@ -6,6 +6,8 @@ Content-Status: draft
 
 # HY4-Flash
 
+[总览到子模块的阅读与导航](navigation.md)：按HY4原生画布模式，点模块展开，点OP固定说明；42层导航展示DSA/SWA与Engram所在层。
+
 范围：公开FP8多模态checkpoint，NVIDIA源码实现；Ascend仅固定教程部署语义。未做运行时推理/性能实测，不将CUDA kernel等同NPU实现。
 
 [结构](architecture.md) · [公式](formulas.md) · [符号](symbols.md) · [实现](implementation.md) · [证据](evidence.md)

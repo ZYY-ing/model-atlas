@@ -310,3 +310,54 @@ $$\mathrm{FP8\ weights}\;\longrightarrow\;\mathrm{BF16\ compute},\quad \mathrm{F
 EP：expert parallelism；Runner V2：vLLM第二代模型运行器；PD：Prefill/Decode分离。
 
 单机/Prefill开prefix cache；PD Decode关闭；Decode开启5-token DFly与async，Engram支持offload；仅950DT验证，A2/A3未验证。
+
+## layer/dense
+$$\begin{aligned}[g\mid u]&=XW_{gu}^{T}\\a&=\operatorname{SiLU}(g)\odot u\\Y&=\operatorname{RMSNorm}(aW_d^T)\end{aligned}$$
+
+X：[T,3072]，来自MLP hc_pre及输入RMSNorm。
+
+W_gu：[27648,3072]，打包gate_proj与up_proj；g/u各[T,13824]。
+
+SiLU(g)=g⊙σ(g)；a：[T,13824]；W_d=down_proj：[3072,13824]。
+
+Y：[T,3072]，包含post_fc2_norm；随后执行MLP hc_post，不能在残差加法之后才做本节点的norm。
+
+
+## overview/hc-head
+$$\begin{aligned}m&=\operatorname{RMS}_{\gamma=1}(\operatorname{flat}(H))W_h^T\\a_i&=\sigma(s\,m_i+b_i)+10^{-6}\\z&=\sum_{i=1}^4a_iH_i\\Z_{target}&=\operatorname{RMSNorm}(z;\gamma_o,10^{-5})\end{aligned}$$
+
+H：[T,4,3072]，最后一层MLP hc_post后的四流；flat(H)：[T,12288]。
+
+W_h=hc_head_fn：[4,12288]；m：[T,4]。门控前的无权重RMS沿12288维，epsilon=1e−5。
+
+s=hc_head_scale：[1]，b=hc_head_base：[4]；a_i为每token每流的sigmoid门，并加hc_eps=1e−6，四个门不要求和为1。
+
+H_i：[T,3072]；z与Z_target：[T,3072]；γ_o=model.norm.weight：[3072]。
+
+Z_target是LM头之前的目标hidden。图中箭头从它分到LM head与DFly，不从logits分支取输入。实际门控FP32/张量舍入以固定实现为准。
+
+
+## overview/logits
+$$\mathrm{logits}=Z_{selected}W_{lm}^{T}$$
+
+Z_selected：[N_logits,3072]，从目标hidden中由运行时选定的行。
+
+N_logits：本次实际请求logits的token数，不保证等于所有T行。
+
+W_lm=lm_head.weight：[120832,3072]；输出轴为token行与词表。
+
+目标hidden可复用给DFly；DFly共享LM头来采样自身候选，不表示把主模型logits当作hidden。
+
+
+## swa/swa-qkv
+$$\begin{aligned}[q_a\mid c_a\mid k^R_0]&=XW_a^T\\q_c&=\operatorname{RMSNorm}(q_a),\quad c=\operatorname{RMSNorm}(c_a)\\{}[q_h^N\mid q^R_{0,h}]&=\operatorname{reshape}_h(q_cW_q^T)\\q_h^R&=R_t(q^R_{0,h}),\quad k^R=R_t(k_0^R)\\\mathrm{cache}[j]&\leftarrow[c_j\mid k_j^R]\end{aligned}$$
+
+X：[T,3072]；W_a：[1600,3072]；打包段q_a1024与kv_a(512+64)，数学上再拆成三部分。
+
+q_a/q_c：[T,1024]；c_a/c：[T,512]；k₀ᴿ/kᴿ：[T,64]；两个RMSNorm的epsilon=1e−5。
+
+W_q=q_b_proj：[64×256,1024]；h=1…64；q_hᴺ192维、q_hᴿ64维。
+
+R_t：按当前token位置的MRoPE，频率分段12/10/10（32对，对应64旋转维）；本层θ_SWA=10000。
+
+主缓存写入[c_j | k_jᴿ]。slot_mapping控制写槽，block_table控制读页，seq_lens与窗口索引控制有效范围；不是恢复全部历史K/V。
