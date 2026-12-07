@@ -1,0 +1,19 @@
+:where([data-model="hy4-flash"]) .flash-workbench { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(340px,1fr); gap:12px; height:calc(100vh - 76px); color:var(--ink); }
+:where([data-model="hy4-flash"]) .flash-main,:where([data-model="hy4-flash"]) .flash-details { min-width:0; overflow:auto; padding:16px; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+:where([data-model="hy4-flash"]) nav { display:flex; flex-wrap:wrap; gap:6px; }
+:where([data-model="hy4-flash"]) button { padding:9px 12px; font:inherit; background:var(--field); color:var(--ink); border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+:where([data-model="hy4-flash"]) button[aria-pressed="true"] { outline:2px solid var(--green); background:var(--linear); }
+:where([data-model="hy4-flash"]) h1 { font-size:23px; margin:16px 0 6px; }
+:where([data-model="hy4-flash"]) h2 { font-size:18px; }
+:where([data-model="hy4-flash"]) p { line-height:1.85; overflow-wrap:anywhere; }
+:where([data-model="hy4-flash"]) small { color:var(--muted); }
+:where([data-model="hy4-flash"]) iframe { width:100%; height:540px; border:1px solid var(--line); border-radius:8px; background:var(--paper); margin-top:10px; }
+:where([data-model="hy4-flash"]) a { color:var(--ink); }
+:where([data-model="hy4-flash"]) .flash-ops { margin-top:20px; }
+:where([data-model="hy4-flash"]) .flash-ops button { margin:4px; }
+:where([data-model="hy4-flash"]) .flash-details nav { position:sticky; top:0; background:var(--panel); padding:8px 0; }
+:where([data-model="hy4-flash"]) .flash-detail-body article,:where([data-model="hy4-flash"]) .flash-term { border:1px solid var(--line); padding:10px; border-radius:8px; }
+:where([data-model="hy4-flash"]) code { overflow-wrap:anywhere; font-size:12px; }
+:where([data-model="hy4-flash"]) pre { padding:12px; overflow:auto; background:var(--code-surface); color:var(--code-text); line-height:1.6; }
+:where([data-model="hy4-flash"]) .flash-equation { overflow-x:auto; padding:12px; background:var(--paper); }
+@media(max-width:900px) { :where([data-model="hy4-flash"]) .flash-workbench { grid-template-columns:1fr; height:auto; } :where([data-model="hy4-flash"]) iframe { height:500px; } }

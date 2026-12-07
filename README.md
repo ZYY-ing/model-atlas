@@ -1,6 +1,8 @@
 # Model Atlas
 
-支持按模块扩展模型的纯静态架构交互页面，当前提供 MiniMax-M3 的算子图与源码证据。项目使用 Vite、React 和 KaTeX，可直接部署到 GitHub Pages，不依赖服务器、数据库或 Cloudflare Workers。
+支持按模块扩展模型的纯静态架构交互页面，提供 HY4-Flash、HY4 和 MiniMax-M3 的模型图、算子公式与源码证据。项目使用 Vite、React 和 KaTeX，可直接部署到 GitHub Pages，不依赖服务器、数据库或 Cloudflare Workers。
+
+本 fork 的 HY4-Flash 预览分支为 `add-hy4-flash`，入口为 [HY4-Flash 页面](https://zyy-ing.github.io/model-atlas/?model=hy4-flash)。推送该分支后，`Deploy GitHub Pages` workflow 运行测试并部署；Actions 中也可手动选择分支运行。GitHub Pages 环境需允许该分支。模型知识与固定来源见 [HY4-Flash 文档](docs/models/hy4-flash/README.md)。此分支供个人核验，尚未合并上游。
 
 ## 本地开发
 
