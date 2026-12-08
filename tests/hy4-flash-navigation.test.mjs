@@ -26,7 +26,8 @@ test('Flash overview reaches all submodules through native graph cards',async()=
   }
   const html=renderToStaticMarkup(createElement(FlashView,{onExpandedChange:()=>{}}));
   assert.ok(html.includes('graph-surface'));
-  assert.equal((html.match(/aria-label="L\d+ · /g)||[]).length,42);
+  assert.ok(html.includes("按结构类型导航"));
+  assert.ok(!html.includes("42层结构导航"));
   assert.ok(!html.includes('<iframe'),'default architecture must be the interactive HY4 native graph');
   assert.ok(html.includes('展开 DSA Sparse MLA'));
  } finally{await server.close();}

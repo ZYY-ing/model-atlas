@@ -6,7 +6,7 @@ Content-Status: draft
 
 # 总览、层与子模块
 
-主页面采用与HY4相同的原生GraphSurface、Tensor、Op和详情交互。总览中的模块卡片直接打开对应子图；OP悬停预览、点击固定右侧说明。返回总览、模块前进/后退和42层导航保留探索上下文。原来的Archify独立交付图保留在“独立图示”弹窗，作为较粗粒度的补充视图；没有改写其交付字节。
+主页面采用与HY4相同的原生GraphSurface、Tensor、Op和详情交互。总览中的模块卡片直接打开对应子图；OP悬停预览、点击固定右侧说明。返回总览、模块前进/后退和按结构类型分组的导航保留探索上下文；具体层号在Decoder下拉选择中切换。原来的Archify独立交付图保留在“独立图示”弹窗，作为较粗粒度的补充视图；没有改写其交付字节。
 
 ## 沿主路径阅读
 
@@ -34,3 +34,7 @@ DSA子图分开显示主MLA缓存、Indexer组key/tail缓存和候选位置索�
 SWA子图也显示QKV准备、窗口索引、MLA和输出gate各自的输入；gate明确读取同一个子块X。重复标注X不表示内存拷贝。缓存写入/读取的真实执行边界仍在MLA调用内，图示是数学依赖分解。
 
 原生图节点/边定义位于`app/models/hy4-flash/canvas.ts`；复合算子说明位于`content.json`。张量与模块卡片是解释层级，不保证每张卡片对应一个独立kernel。42层的类型直接读取固定checkpoint配置。
+
+## 右侧说明
+
+I/O页沿用HY4/MiniMax M3的binding-list、binding-weight、output-binding卡片样式，分开呈现数据输入、checkpoint权重输入与输出去向；权重保留真实代表层key。Engram原理按hash、lookup和update分别补充，公式页解释每头768维、16头、四份K及共享V，以及动态门与逐通道hc_scale相加的更新方式。动态门本身位于0到1，但总更新系数不受此范围限制。
