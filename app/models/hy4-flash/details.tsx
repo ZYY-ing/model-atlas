@@ -1,4 +1,4 @@
-import katex from "katex";
+import { FormulaView } from "./formula-view";
 import content from "./content.json";
 import { moduleById, operatorByKey, sceneFor } from "./canvas";
 import { adjacentLabels } from "./diagrams";
@@ -20,11 +20,10 @@ export function FlashDetails({active,moduleId,layer,tab,setTab,pinned,onClear,on
      <h3>输出到哪里去</h3>{scene.downstream.length?scene.downstream.map(([id,label])=><button className="flash-related" key={label} onClick={()=>onOpen(id)}>{label} →</button>):<p>主模型输出logits；可选DFly利用目标hidden、KV和索引产生草稿，再交目标模型验证。</p>}
      <h3>继续探索</h3>{content.modules.filter(m=>m.id!==moduleId).map(m=><button className="flash-related" key={m.id} onClick={()=>onOpen(m.id)}>{m.title} ↗</button>)}
    </>:tab==="io"?<>
-     <EngramGuide active={active} section="io"/>
+     {active?.startsWith("engram/")&&<details><summary>原理补充</summary><EngramGuide active={active} section="io"/></details>}
      <div className="io-binding-view"><section className="binding-list"><header><span>INPUT BINDINGS</span><b>数据与权重输入</b></header><article className="binding binding-upstream"><div><span>上游张量 / 运行时输入</span></div><b>{node.io.split("→")[0]}</b><p><i>来自</i>{adjacent.before.join(" / ")||"模型调用方 / runtime；见固定源码"}</p></article>{node.weight.map(([key,shard])=><article className="binding binding-weight" key={key}><div><span>权重输入</span></div><b>{key}</b><p><i>来自</i>checkpoint · {shard}</p><small>代表层真实 key；不随导航层号改写。逻辑维度与作用见公式参数。</small></article>)}</section><section className="output-binding"><header><span>OUTPUT BINDING</span><b>计算产物</b></header><article><div><span>输出张量</span></div><b>{node.io.split("→").slice(1).join("→")||node.io}</b><p><i>送往</i>{adjacent.after.join(" / ")||"运行时 / 图中下游；见固定源码"}</p></article></section></div><h3>数据与设计目的</h3><p>{node.purpose}</p>
    </>:tab==="formula"?<>
-     <h3>计算公式</h3><div className="flash-equation" dangerouslySetInnerHTML={{__html:katex.renderToString(node.formula,{displayMode:true,throwOnError:false,strict:"ignore"})}}/>
-     <details className="flash-notation"><summary>通用轴、矩阵与函数约定</summary><p>{content.notation.convention}</p>{content.notation.terms.map(t=><p key={t}>{t}</p>)}</details><h3>本 OP 符号与参数</h3>{node.terms.map(t=><p className="flash-term" key={t}>{t}</p>)}<EngramGuide active={active} section="formula"/><p>数学分解不等于独立kernel；融合与中间张量是否物化以固定源码为准。</p>
+     <FormulaView id={active!} node={node}/>
    </>:<>
      <a href={node.source.url} target="_blank" rel="noreferrer">{node.source.symbol} · 固定源码 ↗</a><p>原始符号附近的源码摘录；下列链接补充依赖。NVIDIA实现与Ascend教程分别标注。</p>{node.references.map(r=><p key={r.url}><a href={r.url} target="_blank" rel="noreferrer">{r.symbol} ↗</a></p>)}<pre><code>{node.source.code}</code></pre>
    </>}

@@ -118,3 +118,17 @@
 :where([data-model="hy4-flash"]) .layer-type-options button.dense.active { background: color-mix(in srgb, var(--dense) 12%, transparent); }
 :where([data-model="hy4-flash"]) .layer-type-options button.sparse.active { background: color-mix(in srgb, var(--route) 12%, transparent); }
 :where([data-model="hy4-flash"]) .layer-type-options button.shared.active { background: color-mix(in srgb, var(--cache) 12%, transparent); }
+
+/* Compact formula reading, using the HY4/MiniMax formula components. */
+:where([data-model="hy4-flash"]) .flash-formula-view { min-width:0; gap:12px; }
+:where([data-model="hy4-flash"]) .flash-formula-view .formula-terms { grid-template-columns:1fr; border:1px solid var(--line); border-radius:8px; padding:8px 12px; gap:0; background:var(--field); }
+:where([data-model="hy4-flash"]) .flash-formula-view .formula-terms span { border:0; border-bottom:1px solid var(--line); border-radius:0; background:transparent; grid-template-columns:minmax(75px,.8fr) minmax(0,2fr); padding:8px 0; gap:10px; line-height:1.6; }
+:where([data-model="hy4-flash"]) .flash-formula-view .formula-terms span:last-child { border-bottom:0; }
+:where([data-model="hy4-flash"]) .flash-formula-view .latex-render { min-width:0; overflow-x:auto; padding:10px 0; }
+:where([data-model="hy4-flash"]) .flash-formula-view .latex-render .katex { font-size:1.1em; }
+:where([data-model="hy4-flash"]) .flash-formula-view .formula-step { margin:0; padding:10px 12px; }
+:where([data-model="hy4-flash"]) .flash-formula-view .formula-step>header { letter-spacing:0; line-height:1.65; }
+
+:where([data-model="hy4-flash"]) .flash-formula-view .latex-render { min-height:0; }
+:where([data-model="hy4-flash"]) .flash-formula-view .formula-step .latex-render { border:0; background:transparent; padding:8px 0 2px; }
+:where([data-model="hy4-flash"]) .flash-formula-view .formula-step { gap:3px; }

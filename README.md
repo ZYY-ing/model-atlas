@@ -2,7 +2,7 @@
 
 支持按模块扩展模型的纯静态架构交互页面，提供 HY4-Flash、HY4 和 MiniMax-M3 的模型图、算子公式与源码证据。项目使用 Vite、React 和 KaTeX，可直接部署到 GitHub Pages，不依赖服务器、数据库或 Cloudflare Workers。
 
-本 fork 的 HY4-Flash 预览分支为 `add-hy4-flash`，入口为 [HY4-Flash 页面](https://zyy-ing.github.io/model-atlas/?model=hy4-flash)。推送该分支后，`Deploy GitHub Pages` workflow 运行测试并部署；Actions 中也可手动选择分支运行。GitHub Pages 环境需允许该分支。模型知识与固定来源见 [HY4-Flash 文档](docs/models/hy4-flash/README.md)。此分支供个人核验，尚未合并上游。
+本 fork 的 HY4-Flash 发布分支为 `add-hy4-flash`，入口为 [HY4-Flash 页面](https://zyy-ing.github.io/model-atlas/?model=hy4-flash)。推送该分支后，`Deploy GitHub Pages` workflow 运行测试并部署；Actions 中也可手动选择分支运行。GitHub Pages 环境需允许该分支。模型知识与固定来源见 [HY4-Flash 文档](docs/models/hy4-flash/README.md)。此分支用于 fork 站点发布，尚未合并上游。
 
 ## 本地开发
 
@@ -95,13 +95,13 @@ app/skills/model-atlas-adapter 目录中的技能。
 
 ## GitHub Pages 部署
 
-仓库包含 [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)。推送到 `hy4-personal` 后，GitHub Actions 会自动构建并发布 `dist/`。个人站点地址：https://zyy-ing.github.io/model-atlas/。
+仓库包含 [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)。推送到 `hy4-personal` 或 `add-hy4-flash` 后，GitHub Actions 会自动构建并发布 `dist/`。个人站点地址：https://zyy-ing.github.io/model-atlas/。
 
 首次使用时，在 GitHub 仓库中打开：
 
 1. **Settings → Pages**
 2. 将 **Build and deployment → Source** 设置为 **GitHub Actions**
-3. 推送 `hy4-personal`，或在 **Actions → Deploy GitHub Pages** 中手动运行
+3. 推送 `hy4-personal` / `add-hy4-flash`，或在 **Actions → Deploy GitHub Pages** 中手动运行
 
 Vite 使用相对资源路径，因此项目页（`https://<user>.github.io/<repo>/`）和自定义域名均可使用同一份构建产物。
 
